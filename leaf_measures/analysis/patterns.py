@@ -187,6 +187,9 @@ def folders(table: pd.DataFrame, min_images: int = 3) -> pd.DataFrame:
         return pd.DataFrame()
     g = table.groupby("leaf_folder")["rer_mean"]
     df = pd.DataFrame({"n_imagens": g.size(), "rer_medio": g.mean(), "rer_mediana": g.median()})
+    if "leaf_area" in table:
+        df["area_real"] = table.groupby("leaf_folder")["leaf_area"].first()
+        df["percentil_tamanho"] = (df["area_real"].rank(pct=True) * 100).round(0)
     df = df[df["n_imagens"] >= min_images]
     df["vezes_a_media_geral"] = df["rer_medio"] / table["rer_mean"].mean()
     return df.sort_values("rer_medio", ascending=False)
@@ -325,26 +328,46 @@ def _flag_confounded(table: pd.DataFrame, clues: list[Clue], threshold: float = 
                 break
 
 
-def _clues_from_folders(df: pd.DataFrame, table: pd.DataFrame) -> list[Clue]:
-    out = []
+def _clues_from_folders(df: pd.DataFrame, table: pd.DataFrame, top: int = 10) -> list[Clue]:
+    """
+    UM indício para todas as pastas (folhas) com erro bem acima da média — com
+    centenas de folhas, um indício por pasta enterraria o resto do relatório.
+    A lista completa, com a coluna 'significativa', fica em pastas.csv.
+    """
     if df.empty or len(df) < 3:
-        return out
+        return []
+    flagged = []
+    df["significativa"] = False
     for folder, r in df.iterrows():
         if r["vezes_a_media_geral"] < 1.25:
             break
-        vals = table.loc[table["leaf_folder"] == folder, "rer_mean"]
-        rest = table.loc[table["leaf_folder"] != folder, "rer_mean"]
-        eff, p = rank_biserial(pd.concat([vals, rest]),
-                               pd.Series([True] * len(vals) + [False] * len(rest), index=list(vals.index) + list(rest.index)))
-        s = _strength(eff, p) or ("moderado" if r["vezes_a_media_geral"] >= 2 and r["n_imagens"] >= 5 else None)
-        if not s:
-            continue
-        txt = (f"A pasta '{folder}' tem RER médio de {r['rer_medio']:.2f}%, "
-               f"{r['vezes_a_media_geral']:.1f}× a média geral ({int(r['n_imagens'])} imagens). "
-               "Vale ver se essas fotos foram capturadas em condições diferentes.")
-        out.append(Clue(s, "pasta", "mean", txt, str(folder),
-                        {"effect": eff if not np.isnan(eff) else 0, "p": p, "scope": MEASURE_PT["mean"]}))
-    return out
+        in_f = table["leaf_folder"] == folder
+        eff, p = rank_biserial(table["rer_mean"], in_f)
+        if _strength(eff, p) or (r["vezes_a_media_geral"] >= 2 and r["n_imagens"] >= 5):
+            df.loc[folder, "significativa"] = True
+            flagged.append((folder, r))
+    if not flagged:
+        return []
+
+    # quanto da variação do erro entre imagens é explicada pela folha (eta²)
+    grp = table.groupby("leaf_folder")["rer_mean"]
+    eta2 = float(grp.transform("mean").var() / table["rer_mean"].var())
+
+    names = ", ".join(f"{f} ({r['rer_medio']:.1f}%)" for f, r in flagged[:top])
+    more = f" e mais {len(flagged) - top}" if len(flagged) > top else ""
+    txt = (f"{len(flagged)} de {len(df)} folhas têm erro muito acima da média geral "
+           f"({table['rer_mean'].mean():.2f}%): {names}{more}. "
+           f"A folha explica {100 * eta2:.0f}% da variação do erro entre imagens: as fotos de uma folha "
+           "difícil são difíceis juntas.")
+    if "leaf_area" in table:
+        area = table.groupby("leaf_folder")["leaf_area"].first()
+        pct = area.rank(pct=True)
+        ext = [f for f, _ in flagged if f in pct.index and (pct[f] <= 0.1 or pct[f] >= 0.9)]
+        txt += (f" {len(ext)} delas ({100 * len(ext) / len(flagged):.0f}%) estão entre as 10% menores ou "
+                "maiores do dataset.")
+    txt += " Lista completa em pastas.csv."
+    strength = "forte" if eta2 >= 0.3 or len(flagged) >= 3 else "moderado"
+    return [Clue(strength, "pasta", "mean", txt, "", {"effect": eta2, "scope": MEASURE_PT["mean"]})]
 
 
 def _clues_from_bias(df: pd.DataFrame) -> list[Clue]:

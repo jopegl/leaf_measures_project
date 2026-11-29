@@ -140,7 +140,7 @@ python analyze.py resnet50_rgb__folha_media           # por FOLHA (gerado pelo a
 A análise não roda modelo nenhum: ela lê as predições salvas e, para cada imagem, junta o erro
 de todos os folds em que ela foi testada. Depois cruza esse erro com características calculadas
 da anotação, da imagem e da máscara: tamanho real da folha, fração da foto ocupada pela folha,
-escala (via marcador), folha ou marcador encostando na borda, brilho, contraste, nitidez,
+escala da foto (pixels por cm, pelo marcador na máscara), folha ou marcador encostando na borda, brilho, contraste, nitidez,
 saturação, pasta da folha e a divergência entre a área calculada pela máscara + marcador e a
 área anotada (que ajuda a achar anotações suspeitas).
 
@@ -181,6 +181,22 @@ Em `loss.type` no YAML:
 
 Nas versões `_log`, o `huber_beta` também fica em escala log (0,05 ≈ 5% de erro). O exemplo
 `configs/experiments/resnet50_rgb_huber_log.yaml` é o baseline trocando só a perda.
+
+## Aumento de dados por escala
+
+`data.scale_range: [min, max]` redimensiona a foto inteira por um fator sorteado nessa faixa,
+**só no treino** e **sem mudar as medidas-alvo**. Como o marcador encolhe ou cresce junto com a
+folha, a medida real continua a mesma. Assim a rede deixa de poder usar o "tamanho em pixels"
+como atalho e precisa medir a folha em relação ao marcador.
+
+- Fator < 1: a foto encolhe e é colada numa posição aleatória sobre um fundo com a cor da borda.
+- Fator > 1: a foto cresce e é recortada. Isso pode cortar a folha ou o marcador perto da borda,
+  então o recomendado é `max = 1.0`.
+- A escala real das fotos já varia cerca de 26% no dataset (30 a 38 px/cm, pelo marcador), e as
+  folhas grandes tendem a ter sido fotografadas de mais longe. Medir só pelos pixels produz o
+  viés para o meio que a análise de erros encontrou.
+
+Exemplo pronto: `configs/experiments/resnet50_rgb_escala.yaml` (o baseline + `scale_range: [0.75, 1.0]`).
 
 ## Como adicionar coisas novas
 

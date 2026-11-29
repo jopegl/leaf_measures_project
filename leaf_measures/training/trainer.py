@@ -51,6 +51,12 @@ def set_seed(seed: int):
     torch.cuda.manual_seed_all(seed)
 
 
+def _seed_worker(worker_id: int):
+    """Semente própria do numpy em cada worker (o aumento de dados usa np.random)."""
+    np.random.seed(torch.initial_seed() % 2 ** 32)
+    random.seed(torch.initial_seed() % 2 ** 32)
+
+
 def make_loader(dataset, cfg, shuffle: bool, batch_size: int | None = None):
     return torch.utils.data.DataLoader(
         dataset,
@@ -59,6 +65,7 @@ def make_loader(dataset, cfg, shuffle: bool, batch_size: int | None = None):
         num_workers=cfg.train.num_workers,
         pin_memory=bool(cfg.train.pin_memory),
         persistent_workers=cfg.train.num_workers > 0,
+        worker_init_fn=_seed_worker,
     )
 
 

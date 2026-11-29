@@ -31,7 +31,8 @@ def load_predictions(results_dir: str, experiment: str, folds: list[str] | None 
         for m in MEASURE_ORDER:
             path = os.path.join(fold_dir, "predicoes", f"{m}_predictions.csv")
             if os.path.isfile(path):
-                df = pd.read_csv(path)
+                # nomes como texto: pastas como '059' não podem virar o número 59
+                df = pd.read_csv(path, dtype={"name": str})
                 df["fold"], df["measure"] = fold, m
                 frames.append(df)
     if not frames:

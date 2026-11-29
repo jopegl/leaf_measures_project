@@ -1,0 +1,9 @@
+# Igual ao resnet50_rgb (baseline), mudando SÓ o aumento de dados: no treino, cada foto é
+# reduzida por um fator aleatório entre 0,75 e 1,0, com as medidas-alvo inalteradas.
+# A escala real das fotos já varia ~26% no dataset (30–38 px/cm, pelo marcador); com isso a
+# rede não pode mais usar o "tamanho em pixels" como atalho e precisa medir em relação ao marcador.
+_base_: resnet50_rgb.yaml
+experiment:
+  label: ResNet-50 (RGB) + aumento por escala
+data:
+  scale_range: [0.75, 1.0]

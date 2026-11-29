@@ -17,4 +17,5 @@ def build_dataset(cfg, fold: Fold, subset: str, load_masks: bool) -> LSIDBeansDa
         augment=bool(cfg.data.augment) and subset == "train",
         height=cfg.data.height,
         width=cfg.data.width,
+        scale_range=cfg.data.get("scale_range"),
     )

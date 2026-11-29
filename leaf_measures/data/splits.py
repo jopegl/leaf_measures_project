@@ -34,7 +34,7 @@ def load_split_ids(split_file: str) -> set:
     ids = set()
 
     if split_file.endswith(".csv"):
-        df = pd.read_csv(split_file, header=None)
+        df = pd.read_csv(split_file, header=None, dtype=str)
         for item in df[0]:
             ids.add(_clean_id(str(item)))
     else:

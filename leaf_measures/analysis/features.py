@@ -25,8 +25,8 @@ FEATURE_INFO = {
     "leaf_length": ("comprimento real da folha (anotado)", "cm"),
     "leaf_width": ("largura real da folha (anotada)", "cm"),
     "leaf_perimeter": ("perímetro real da folha (anotado)", "cm"),
-    "marker_px": ("área do marcador na foto", "px"),
-    "px_per_cm2": ("escala da foto (pixels por cm², via marcador)", "px/cm²"),
+    "px_per_cm": ("escala da foto (pixels por cm, pelos pixels do marcador na máscara)", "px/cm"),
+    "leaf_px_area": ("área da folha na foto, em pixels", "px"),
     "leaf_frac": ("fração da imagem ocupada pela folha", "%"),
     "marker_frac": ("fração da imagem ocupada pelo marcador", "%"),
     "leaf_touches_border": ("folha encostando na borda da imagem", "sim/não"),
@@ -67,8 +67,8 @@ def compute_features(root_dir: str, height: int = 512, width: int = 512, verbose
             "leaf_width": ann["leaf_width"],
             "leaf_perimeter": ann["leaf_perimeter"],
             "marker_real_area": ann["marker_real_area"],
-            "marker_px": ann["marker_projected_area"],
-            "px_per_cm2": ann["marker_projected_area"] / ann["marker_real_area"] if ann["marker_real_area"] else np.nan,
+            # marker-projected-area do XML está em cm² (não em pixels): a escala vem da máscara
+            "marker_projected_area": ann["marker_projected_area"],
             "observation": (ann["observation"] or "").strip(),
         }
         row["has_observation"] = float(bool(row["observation"]))
@@ -94,7 +94,8 @@ def compute_features(root_dir: str, height: int = 512, width: int = 512, verbose
 
 def load_or_compute_features(cache_path: str, root_dir: str, height: int, width: int, recompute: bool = False):
     if os.path.isfile(cache_path) and not recompute:
-        df = pd.read_csv(cache_path, index_col="name", keep_default_na=False, na_values=[""])
+        df = pd.read_csv(cache_path, index_col="name", keep_default_na=False, na_values=[""],
+                         dtype={"name": str, "leaf_folder": str, "sample_id": str, "observation": str})
         missing = [f for f in FEATURE_INFO if f not in df.columns]
         same_root = df["image_path"].astype(str).str.startswith(root_dir).all() if len(df) else False
         if not missing and same_root:
@@ -166,6 +167,9 @@ def _mask_features(seg, gray, ann) -> dict:
 
     # Área "geométrica": pixels da folha convertidos em cm² pela escala do marcador da própria máscara.
     # Se diverge muito da área anotada, a máscara ou a anotação daquela imagem pode ter problema.
+    out["leaf_px_area"] = float(leaf_px)
+    out["px_per_cm"] = (float(np.sqrt(marker_px_mask / ann["marker_real_area"]))
+                        if marker_px_mask and ann["marker_real_area"] else np.nan)
     if leaf_px and marker_px_mask and ann["marker_real_area"]:
         geom = leaf_px / marker_px_mask * ann["marker_real_area"]
         out["geom_area"] = geom

@@ -115,3 +115,48 @@ def test_end_to_end_two_models(varied_dataset, tmp_path):
               "comparacao_a_vs_b/indicios_comparacao.md", "comparacao_a_vs_b/erro_por_imagem_entre_modelos.csv"):
         assert os.path.isfile(os.path.join(out, f)), f
     assert "fração da imagem ocupada pela folha" in open(os.path.join(out, "a", "indicios.md"), encoding="utf-8").read()
+
+
+def test_folder_names_keep_leading_zeros(tmp_path):
+    """Pastas como '059' não podem virar o número 59 ao ler os CSVs."""
+    from leaf_measures.analysis.ranking import load_predictions
+
+    d = tmp_path / "results" / "exp" / "cv1_split1" / "predicoes"
+    d.mkdir(parents=True)
+    for m in MEASURES:
+        pd.DataFrame({"name": ["059", "001"], "predicted": [1.0, 2.0], "real": [1.0, 2.0]}).to_csv(
+            d / f"{m}_predictions.csv", index=False)
+    preds = load_predictions(str(tmp_path / "results"), "exp")
+    assert set(preds["name"]) == {"059", "001"}
+
+
+def test_cached_features_keep_leaf_folder_text(varied_dataset, tmp_path):
+    from leaf_measures.analysis.features import load_or_compute_features
+
+    cache = str(tmp_path / "features.csv")
+    load_or_compute_features(cache, varied_dataset["root"], SIZE, SIZE)
+    df = pd.read_csv(cache)
+    df["leaf_folder"] = "007"
+    df.to_csv(cache, index=False)
+    again = load_or_compute_features(cache, varied_dataset["root"], SIZE, SIZE)
+    assert (again["leaf_folder"] == "007").all()
+
+
+def test_folders_become_a_single_clue():
+    """Com muitas folhas difíceis, o relatório traz UM indício de pastas, não um por pasta."""
+    from leaf_measures.analysis.patterns import find_clues
+
+    rng = np.random.default_rng(0)
+    rows = []
+    for f in range(60):
+        base = 15.0 if f < 8 else 4.0          # 8 folhas muito piores
+        for j in range(10):
+            rows.append({"name": f"{f:03d}/{j}.jpg", "leaf_folder": f"{f:03d}", "rer_mean": base + rng.normal(0, 1)})
+    t = pd.DataFrame(rows).set_index("name")
+    for m in MEASURES:
+        t[f"{m}_rer"] = t["rer_mean"]
+    clues, tabs = find_clues(t, 0.1)
+    folder_clues = [c for c in clues if c.kind == "pasta"]
+    assert len(folder_clues) == 1
+    assert "8 de 60 folhas" in folder_clues[0].text and "000" in folder_clues[0].text
+    assert tabs["pastas"]["significativa"].sum() == 8

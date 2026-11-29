@@ -13,6 +13,7 @@ data:
   height: 512
   width: 512
   augment: true             # rotações de 90° + flips (só no treino)
+  scale_range: null         # ex.: [0.75, 1.0] = redimensiona a foto inteira (sem mudar as medidas) só no treino
   imagenet_normalize: false # false = igual ao código antigo (entrada em [0, 1])
 
 folds:                      # cv_<cvs>/split_<splits>; filtre com --folds cv1_split1 ...
