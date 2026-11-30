@@ -1,3 +1,4 @@
+from leaf_measures.data.augment import Augmenter
 from leaf_measures.data.datasets import LSIDBeansDataset
 from leaf_measures.data.folds import Fold, discover_folds, folds_from_config, parse_fold_id
 from leaf_measures.data.normalization import (
@@ -17,5 +18,5 @@ def build_dataset(cfg, fold: Fold, subset: str, load_masks: bool) -> LSIDBeansDa
         augment=bool(cfg.data.augment) and subset == "train",
         height=cfg.data.height,
         width=cfg.data.width,
-        scale_range=cfg.data.get("scale_range"),
+        augmenter=Augmenter.from_config(cfg.data),
     )

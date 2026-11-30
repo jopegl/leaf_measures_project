@@ -19,11 +19,11 @@ import os
 import numpy as np
 import torch
 import torchvision.transforms.functional as TF
-from torchvision.transforms import InterpolationMode
 from PIL import Image
 from torch.utils.data import Dataset
 
 from leaf_measures.data.annotation import parse_annotation, strip_known_suffix
+from leaf_measures.data.augment import Augmenter
 from leaf_measures.data.splits import load_split_ids
 
 LEAF_ID = 1
@@ -69,11 +69,13 @@ class LSIDBeansDataset(Dataset):
         height: int = 512,
         width: int = 512,
         scale_range=None,
+        augmenter: "Augmenter | None" = None,
     ):
         self.root_dir = root_dir
         self.load_masks = load_masks
         self.augment = augment
-        self.scale_range = _check_scale_range(scale_range)
+        # augmenter explícito (build_dataset) ou o padrão: só dihedral (+ scale_range legado)
+        self.augmenter = augmenter or Augmenter(scale_range=scale_range)
         self.height = height
         self.width = width
 
@@ -110,9 +112,7 @@ class LSIDBeansDataset(Dataset):
         masks = self._load_seg(sample["seg_path"]) if self.load_masks else None
 
         if self.augment:
-            if self.scale_range is not None:
-                image, masks = _random_rescale(image, masks, *self.scale_range)
-            image, masks = _random_dihedral(image, masks)
+            image, masks = self.augmenter(image, masks)
 
         item = {
             "image": image,
@@ -126,72 +126,3 @@ class LSIDBeansDataset(Dataset):
         if masks is not None:
             item["masks"] = masks
         return item
-
-
-def _random_dihedral(image: torch.Tensor, masks: torch.Tensor | None):
-    """Rotação de 90°·k + flips horizontal/vertical, aplicados igualmente à imagem e às máscaras."""
-    k = int(np.random.choice([0, 1, 2, 3]))
-    flip_h = np.random.rand() < 0.5
-    flip_v = np.random.rand() < 0.5
-
-    def tf(t):
-        if t is None:
-            return None
-        if k > 0:
-            t = torch.rot90(t, k, dims=[1, 2])
-        if flip_h:
-            t = torch.flip(t, dims=[2])
-        if flip_v:
-            t = torch.flip(t, dims=[1])
-        return t
-
-    return tf(image), tf(masks)
-
-
-def _check_scale_range(scale_range):
-    if scale_range is None:
-        return None
-    lo, hi = (float(v) for v in scale_range)
-    if not 0 < lo <= hi:
-        raise ValueError(f"data.scale_range deve ser [min, max] com 0 < min <= max, recebi {scale_range}")
-    return lo, hi
-
-
-def _random_rescale(image: torch.Tensor, masks: torch.Tensor | None, lo: float, hi: float):
-    """
-    Redimensiona a FOTO INTEIRA por um fator s sorteado em [lo, hi], SEM mudar as
-    medidas-alvo. Como o marcador encolhe/cresce junto com a folha, a medida real
-    continua a mesma: a rede deixa de poder usar o "tamanho em pixels" como atalho
-    e precisa medir a folha em relação ao marcador.
-
-      s < 1: a foto encolhe e é colada numa posição aleatória de um fundo com a
-             cor da borda da imagem (mediana dos pixels da borda).
-      s > 1: a foto cresce e é recortada numa posição aleatória. ATENÇÃO: pode
-             cortar a folha ou o marcador perto da borda; por isso o padrão
-             recomendado é só reduzir (max = 1.0).
-    """
-    s = float(np.random.uniform(lo, hi))
-    if abs(s - 1.0) < 1e-3:
-        return image, masks
-    _, h, w = image.shape
-    nh, nw = max(1, round(h * s)), max(1, round(w * s))
-    img = TF.resize(image, [nh, nw], interpolation=InterpolationMode.BILINEAR, antialias=True).clamp(0, 1)
-    msk = TF.resize(masks, [nh, nw], interpolation=InterpolationMode.NEAREST) if masks is not None else None
-
-    if s < 1.0:
-        border = torch.cat([image[:, 0, :], image[:, -1, :], image[:, :, 0], image[:, :, -1]], dim=1)
-        fill = border.median(dim=1).values.view(-1, 1, 1)
-        top, left = np.random.randint(0, h - nh + 1), np.random.randint(0, w - nw + 1)
-        out = fill.expand(-1, h, w).clone()
-        out[:, top:top + nh, left:left + nw] = img
-        if msk is not None:
-            out_m = torch.zeros_like(masks)
-            out_m[:, top:top + nh, left:left + nw] = msk
-            msk = out_m
-        return out, msk
-
-    top, left = np.random.randint(0, nh - h + 1), np.random.randint(0, nw - w + 1)
-    img = img[:, top:top + h, left:left + w]
-    if msk is not None:
-        msk = msk[:, top:top + h, left:left + w]
-    return img, msk

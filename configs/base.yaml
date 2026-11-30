@@ -12,8 +12,15 @@ data:
   cv_root: "Leaf on Stem Image Dataset Beans (LSID-Beans)/cross-validation"
   height: 512
   width: 512
-  augment: true             # rotações de 90° + flips (só no treino)
-  scale_range: null         # ex.: [0.75, 1.0] = redimensiona a foto inteira (sem mudar as medidas) só no treino
+  augment: true             # liga/desliga TODO o aumento de dados (só no treino)
+  scale_range: null         # legado (resnet50_rgb_escala): = aug.scale com prob 1.0
+  aug:                      # ver leaf_measures/data/augment.py; prob 0 = desligado
+    dihedral: true          # rotações de 90° + flips (o que o baseline sempre usou)
+    scale:  {prob: 0.0, range: [0.85, 1.0]}   # redimensiona a foto inteira (medidas não mudam)
+    rotate: {prob: 0.0, max_deg: 15}          # rotação por ângulo qualquer
+    color:  {prob: 0.0, brightness: 0.2, contrast: 0.2, saturation: 0.2, hue: 0.02}
+    blur:   {prob: 0.0, max_sigma: 1.0}       # desfoque leve
+    noise:  {prob: 0.0, std: 0.02}            # ruído leve
   imagenet_normalize: false # false = igual ao código antigo (entrada em [0, 1])
 
 folds:                      # cv_<cvs>/split_<splits>; filtre com --folds cv1_split1 ...

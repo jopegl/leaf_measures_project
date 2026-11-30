@@ -118,6 +118,7 @@ def train_fold(cfg, fold: Fold, device) -> FoldResult:
     val_ds = build_dataset(cfg, fold, "val", load_masks=inputs.needs_masks)
     print(f"Imagens de treino: {len(train_ds)} | validação: {len(val_ds)} | entrada: {cfg.input.mode} "
           f"({inputs.in_channels} canais) | backbone: {cfg.model.backbone}")
+    print(f"Aumento de dados no treino: {train_ds.augmenter.describe() if train_ds.augment else 'desligado'}")
     train_loader = make_loader(train_ds, cfg, shuffle=True)
     val_loader = make_loader(val_ds, cfg, shuffle=False)
 

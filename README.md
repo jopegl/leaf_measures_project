@@ -182,21 +182,37 @@ Em `loss.type` no YAML:
 Nas versões `_log`, o `huber_beta` também fica em escala log (0,05 ≈ 5% de erro). O exemplo
 `configs/experiments/resnet50_rgb_huber_log.yaml` é o baseline trocando só a perda.
 
-## Aumento de dados por escala
+## Aumento de dados
 
-`data.scale_range: [min, max]` redimensiona a foto inteira por um fator sorteado nessa faixa,
-**só no treino** e **sem mudar as medidas-alvo**. Como o marcador encolhe ou cresce junto com a
-folha, a medida real continua a mesma. Assim a rede deixa de poder usar o "tamanho em pixels"
-como atalho e precisa medir a folha em relação ao marcador.
+Só no treino, configurado em `data.aug` (veja `leaf_measures/data/augment.py`). Cada
+transformação tem uma probabilidade `prob`, e `prob: 0` a desliga. Regra: **nenhuma
+transformação pode mudar a medida real da folha em relação ao marcador**.
 
-- Fator < 1: a foto encolhe e é colada numa posição aleatória sobre um fundo com a cor da borda.
-- Fator > 1: a foto cresce e é recortada. Isso pode cortar a folha ou o marcador perto da borda,
-  então o recomendado é `max = 1.0`.
-- A escala real das fotos já varia cerca de 26% no dataset (30 a 38 px/cm, pelo marcador), e as
-  folhas grandes tendem a ter sido fotografadas de mais longe. Medir só pelos pixels produz o
-  viés para o meio que a análise de erros encontrou.
+| Bloco | O que faz | Padrão |
+|---|---|---|
+| `dihedral` | rotações de 90° + flips (o que o baseline sempre usou) | ligado |
+| `scale` | redimensiona a foto inteira; o marcador acompanha, as medidas não mudam | desligado |
+| `rotate` | rotação por um ângulo qualquer até `max_deg` | desligado |
+| `color` | brilho, contraste, saturação e matiz | desligado |
+| `blur` | desfoque gaussiano leve | desligado |
+| `noise` | ruído gaussiano leve | desligado |
 
-Exemplo pronto: `configs/experiments/resnet50_rgb_escala.yaml` (o baseline + `scale_range: [0.75, 1.0]`).
+Ficam de fora de propósito: perspectiva, cisalhamento e esticar um eixo só (mudam a forma da
+folha de um jeito que o marcador não acompanha) e *cutout* (pode apagar o marcador).
+
+Experimentos prontos:
+
+- `resnet50_rgb_escala_v2.yaml`: o baseline + `scale` em metade das fotos (0,85 a 1,0).
+- `resnet50_rgb_aug.yaml`: o baseline + todas as transformações.
+- `resnet50_rgb_escala.yaml`: a primeira tentativa, com `scale` em **todas** as fotos
+  (0,75 a 1,0). Ficou pior porque a rede quase nunca via o tamanho original. Mantido só para
+  reprodutibilidade, pela chave legada `data.scale_range`.
+
+Antes de treinar, veja como as fotos ficam:
+
+```bash
+python tools/preview_augmentation.py -c configs/experiments/resnet50_rgb_aug.yaml
+```
 
 ## Como adicionar coisas novas
 

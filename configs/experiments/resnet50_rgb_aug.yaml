@@ -1,0 +1,14 @@
+# Baseline + aumento de dados completo. Todas as transformações preservam a medida da
+# folha em relação ao marcador (ver leaf_measures/data/augment.py):
+#   geométricas: dihedral (como o baseline), escala (metade das fotos), rotação leve
+#   fotométricas: cor/brilho/contraste, desfoque leve, ruído leve
+_base_: resnet50_rgb.yaml
+experiment:
+  label: ResNet-50 (RGB) + aumento completo
+data:
+  aug:
+    scale:  {prob: 0.5, range: [0.85, 1.0]}
+    rotate: {prob: 0.5, max_deg: 15}
+    color:  {prob: 0.8, brightness: 0.2, contrast: 0.2, saturation: 0.2, hue: 0.02}
+    blur:   {prob: 0.2, max_sigma: 1.0}
+    noise:  {prob: 0.2, std: 0.02}

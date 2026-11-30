@@ -1,0 +1,10 @@
+# Correção do resnet50_rgb_escala: lá TODA foto de treino era reduzida (0,75–1,0), e a rede
+# quase nunca via o tamanho original, que é o de todas as fotos de teste.
+# Aqui só METADE das fotos é redimensionada, numa faixa mais suave (0,85–1,0, próxima da
+# variação natural de escala do dataset, ~±12%). O resto é igual ao baseline.
+_base_: resnet50_rgb.yaml
+experiment:
+  label: ResNet-50 (RGB) + escala v2
+data:
+  aug:
+    scale: {prob: 0.5, range: [0.85, 1.0]}
