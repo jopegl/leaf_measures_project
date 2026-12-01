@@ -90,3 +90,43 @@ def _adapt_first_conv(net: nn.Module, in_channels: int, extra_init: str = "zeros
                 setattr(parent, child_name, new)
                 return
     raise ValueError("Nenhuma Conv2d com 3 canais de entrada encontrada para adaptar.")
+
+
+# ------------------------------------------------------------------ mapa espacial (multi-tarefa)
+def split_backbone(net: nn.Module):
+    """
+    Separa um backbone (já sem classificador) em:
+      body(x) -> mapa de features espacial [B, C, h, w]   (último estágio, stride 32)
+      tail(f) -> vetor [B, feat_dim], IGUAL ao que net(x) devolveria
+    Assim o ramo de regressão continua idêntico ao Regressor e um 2º ramo
+    (segmentação) pode usar o mapa espacial. Cobre as famílias ResNet/ResNeXt/
+    Wide-ResNet e as que têm `features` + `avgpool` (EfficientNet, ConvNeXt,
+    MobileNet, DenseNet não: ela tem ReLU fora de features).
+    """
+    if all(hasattr(net, a) for a in ("conv1", "bn1", "relu", "maxpool", "layer4", "avgpool")):
+        def body(x):
+            x = net.maxpool(net.relu(net.bn1(net.conv1(x))))
+            return net.layer4(net.layer3(net.layer2(net.layer1(x))))
+
+        def tail(f):
+            return net.fc(torch.flatten(net.avgpool(f), 1))
+        return body, tail
+
+    if hasattr(net, "features") and hasattr(net, "avgpool") and hasattr(net, "classifier") \
+            and type(net).__name__ != "DenseNet":
+        first = net.classifier[0] if isinstance(net.classifier, nn.Sequential) and len(net.classifier) else None
+        keeps_4d = first is not None and "LayerNorm" in type(first).__name__   # ConvNeXt
+
+        def body(x):
+            return net.features(x)
+
+        def tail(f):
+            p = net.avgpool(f)
+            return net.classifier(p if keeps_4d else torch.flatten(p, 1))
+        return body, tail
+
+    raise ValueError(
+        f"O modelo multi-tarefa ainda não sabe extrair o mapa espacial de '{type(net).__name__}'. "
+        "Funciona com ResNet/ResNeXt/Wide-ResNet, EfficientNet, ConvNeXt e MobileNet. "
+        "Adicione o caso em leaf_measures/models/backbones.py::split_backbone."
+    )

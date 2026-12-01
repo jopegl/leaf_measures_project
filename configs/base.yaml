@@ -31,7 +31,7 @@ input:
   mode: rgb                 # rgb | hadamard | mask_concat  (ver leaf_measures/models/inputs.py)
 
 model:
-  name: regressor           # modelo registrado em MODELS
+  name: regressor           # regressor | regressor_seg (+ segmentação auxiliar no treino)
   backbone: resnet50        # qualquer nome de torchvision.models.get_model
   pretrained: true
   extra_channels_init: zeros   # canais além do RGB na 1ª conv: zeros (original) | mean
@@ -58,6 +58,7 @@ loss:
   type: huber               # huber | mse | huber_log | mse_log | l1_log  (ver training/losses.py)
   huber_beta: 0.1           # em huber: escala normalizada 0–1; em huber_log: escala log (0.05 ≈ 5%)
   weights: [1.0, 1.0, 1.0, 5.0]   # length, width, perimeter, area
+  seg_weight: 0.0           # só para model.name=regressor_seg (segmentação auxiliar no treino)
 
 eval:
   batch_size: 4

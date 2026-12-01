@@ -57,3 +57,21 @@ def weighted_measures_loss(pred, target, weights, loss_type="mse", huber_beta=1.
 
     per_component = per_sample.mean(dim=0)
     return (per_component * weights).sum(), per_component.detach()
+
+
+def seg_aux_loss(logits, masks, out_size: int = 128):
+    """
+    Loss da segmentação auxiliar (modelo regressor_seg): entropia cruzada
+    fundo / folha / marcador. `logits` [B, 3, h, w] (stride 32) é ampliado e
+    `masks` [B, 2, H, W] (canal 0 folha, canal 1 marcador) é reduzido para
+    out_size x out_size: barato e suficiente para ensinar ONDE estão os objetos.
+    """
+    import torch.nn.functional as F
+
+    with torch.no_grad():
+        cls = torch.zeros_like(masks[:, 0], dtype=torch.long)
+        cls[masks[:, 0] > 0.5] = 1
+        cls[masks[:, 1] > 0.5] = 2   # marcador tem prioridade se houver sobreposição
+        cls = F.interpolate(cls[:, None].float(), size=(out_size, out_size), mode="nearest")[:, 0].long()
+    up = F.interpolate(logits, size=(out_size, out_size), mode="bilinear", align_corners=False)
+    return F.cross_entropy(up, cls)

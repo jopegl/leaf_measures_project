@@ -1,0 +1,13 @@
+# ResNet-50 RGB + segmentação AUXILIAR (multi-tarefa).
+# A rede recebe SÓ a foto (como a resnet50_rgb) e, no treino, também aprende a
+# prever a máscara fundo/folha/marcador. Na avaliação, só as 4 medidas.
+# Tudo o mais igual à resnet50_rgb, para a comparação ser justa.
+_base_: resnet50_rgb.yaml
+experiment:
+  label: ResNet-50 (RGB) + seg. auxiliar
+model:
+  name: regressor_seg
+  seg:
+    channels: 128
+loss:
+  seg_weight: 0.2     # peso da entropia cruzada da segmentação somada à loss das medidas

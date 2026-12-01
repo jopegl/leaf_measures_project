@@ -1,0 +1,6 @@
+# EfficientNet-B3 RGB + segmentação auxiliar (ver resnet50_rgb_seg.yaml).
+_base_: resnet50_rgb_seg.yaml
+experiment:
+  label: EfficientNet-B3 (RGB) + seg. auxiliar
+model:
+  backbone: efficientnet_b3

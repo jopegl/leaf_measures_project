@@ -25,7 +25,7 @@ from leaf_measures.evaluation.inference import run_inference
 from leaf_measures.evaluation.metrics import compute_metrics
 from leaf_measures.models import build_model_and_inputs
 from leaf_measures.training.checkpoint import resume_if_possible, save_checkpoint
-from leaf_measures.training.losses import LOSS_TYPES, weighted_measures_loss
+from leaf_measures.training.losses import LOSS_TYPES, seg_aux_loss, weighted_measures_loss
 from leaf_measures.deep_viewer import TRAIN_SHEET, TrainSheetWriter
 from leaf_measures.training.run_log import TrainWindow, append_log_row, init_log_csv, now, print_val_block
 
@@ -113,8 +113,15 @@ def train_fold(cfg, fold: Fold, device) -> FoldResult:
 
     model, inputs = build_model_and_inputs(cfg, num_outputs=len(MEASURE_ORDER))
     model = model.to(device)
+    # multi-tarefa: as máscaras viram ALVO (só no treino); a entrada continua a do input.mode
+    use_seg = bool(getattr(model, "has_seg_head", False))
+    seg_w = float(cfg.loss.get("seg_weight", 0.0) or 0.0)
+    if use_seg and seg_w <= 0:
+        raise ValueError("model.name=regressor_seg precisa de loss.seg_weight > 0 (ex.: 0.2)")
+    if use_seg:
+        print(f"Segmentação auxiliar LIGADA (loss.seg_weight={seg_w}); usada só no treino.")
 
-    train_ds = build_dataset(cfg, fold, "train", load_masks=inputs.needs_masks)
+    train_ds = build_dataset(cfg, fold, "train", load_masks=inputs.needs_masks or use_seg)
     val_ds = build_dataset(cfg, fold, "val", load_masks=inputs.needs_masks)
     print(f"Imagens de treino: {len(train_ds)} | validação: {len(val_ds)} | entrada: {cfg.input.mode} "
           f"({inputs.in_channels} canais) | backbone: {cfg.model.backbone}")
@@ -157,6 +164,7 @@ def train_fold(cfg, fold: Fold, device) -> FoldResult:
 
     dv_sheet = TrainSheetWriter(os.path.join(paths["dir"], TRAIN_SHEET), start_iteration=iteration)
     window = TrainWindow()
+    seg_acc = {"sum": 0.0, "n": 0}
 
     def log_train_window():
         avg = window.averages()
@@ -177,14 +185,23 @@ def train_fold(cfg, fold: Fold, device) -> FoldResult:
 
             optimizer.zero_grad(set_to_none=True)
             with torch.autocast(device_type=device.type, enabled=use_amp):
-                out = model(x)
+                if use_seg:
+                    out, seg_logits = model(x, return_seg=True)
+                else:
+                    out = model(x)
             out = out.float()
             if not torch.isfinite(out).all():
                 print(f"[{fold.id} | iter {iteration}] saída com NaN/Inf! "
                       f"min={out.min().item()} max={out.max().item()}")
 
             loss, per_comp = loss_fn(out, target)
-            scaler.scale(loss).backward()
+            total = loss
+            if use_seg:
+                seg_loss = seg_aux_loss(seg_logits.float(), batch["masks"].to(device, non_blocking=True))
+                total = loss + seg_w * seg_loss
+                seg_acc["sum"] += seg_loss.item()
+                seg_acc["n"] += 1
+            scaler.scale(total).backward()
             if t.grad_clip:
                 scaler.unscale_(optimizer)
                 nn.utils.clip_grad_norm_(model.parameters(), max_norm=float(t.grad_clip))
@@ -198,8 +215,12 @@ def train_fold(cfg, fold: Fold, device) -> FoldResult:
                 lr = optimizer.param_groups[0]["lr"]
                 avg = log_train_window()
                 comps = " ".join(f"{n[0].upper()}={avg['loss_parts'][n]:.4f}" for n in MEASURE_ORDER)
+                seg_txt = ""
+                if use_seg and seg_acc["n"]:
+                    seg_txt = f" | Seg CE: {seg_acc['sum'] / seg_acc['n']:.4f}"
+                    seg_acc.update(sum=0.0, n=0)
                 print(f"[{fold.id} | {now()}] Iter [{iteration}/{t.iters}] LR: {lr:.8f} "
-                      f"Loss (média {t.log_every} it): {avg['loss']:.4f} ({comps})")
+                      f"Loss (média {t.log_every} it): {avg['loss']:.4f} ({comps}){seg_txt}")
 
             if iteration % t.val_interval == 0:
                 if not unfrozen and iteration >= unfreeze_at:
