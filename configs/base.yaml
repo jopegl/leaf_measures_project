@@ -62,3 +62,4 @@ loss:
 eval:
   batch_size: 4
   results_dir: results
+  tta: none            # none | flips (4x) | dihedral (8x); ou --tta no evaluate.py

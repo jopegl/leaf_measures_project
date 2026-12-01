@@ -31,8 +31,18 @@ from leaf_measures.training.run_log import format_metrics
 from leaf_measures.training.trainer import fold_paths, make_loader
 
 
+def tta_mode(cfg) -> str:
+    return str(cfg.eval.get("tta") or "none")
+
+
+def results_name(cfg) -> str:
+    """Nome da pasta em results/. Com TTA ganha sufixo (ex.: resnet50_rgb_tta8) para não sobrescrever."""
+    suffix = {"none": "", "flips": "_tta4", "dihedral": "_tta8"}[tta_mode(cfg)]
+    return cfg.experiment.name + suffix
+
+
 def results_dir(cfg) -> str:
-    return os.path.join(cfg.eval.results_dir, cfg.experiment.name)
+    return os.path.join(cfg.eval.results_dir, results_name(cfg))
 
 
 def evaluate_fold(cfg, fold: Fold, device, full: bool = True) -> dict | None:
@@ -56,9 +66,10 @@ def evaluate_fold(cfg, fold: Fold, device, full: bool = True) -> dict | None:
     ds = build_dataset(cfg, fold, "test", load_masks=inputs.needs_masks)
     loader = make_loader(ds, cfg, shuffle=False, batch_size=cfg.eval.batch_size)
 
-    print(f"\n>>> {cfg.experiment.name} — {fold.id} | checkpoint iter {ckpt.get('iteration')} | "
-          f"{len(ds)} imagens de teste")
-    res = run_inference(model, loader, inputs, device)
+    tta = tta_mode(cfg)
+    print(f"\n>>> {results_name(cfg)} — {fold.id} | checkpoint iter {ckpt.get('iteration')} | "
+          f"{len(ds)} imagens de teste" + (f" | TTA {tta}" if tta != "none" else ""))
+    res = run_inference(model, loader, inputs, device, tta=tta)
     metrics = compute_metrics(res["preds"], res["targets"])
     print(format_metrics(metrics))
 
@@ -68,7 +79,7 @@ def evaluate_fold(cfg, fold: Fold, device, full: bool = True) -> dict | None:
     save_predictions_csv(res["names"], preds_np, targets_np, os.path.join(out_dir, "predicoes"))
     write_test_sheet(os.path.join(out_dir, TEST_SHEET), res["names"], preds_np, targets_np)
     if full:
-        plots.fold_plots(cfg.experiment.name, metrics, preds_np, targets_np, os.path.join(out_dir, "graficos"))
+        plots.fold_plots(results_name(cfg), metrics, preds_np, targets_np, os.path.join(out_dir, "graficos"))
 
     return {
         "fold": fold.id,
@@ -99,12 +110,13 @@ def evaluate_experiment(cfg, folds: list[Fold], device, full: bool = True) -> di
     overall = {"n_samples": sum(r["n_samples"] for r in results), "metrics": weighted_average(results)}
 
     if full:
-        plots.summary_plots(cfg.experiment.name, cv_averages, overall, out_root)
+        plots.summary_plots(results_name(cfg), cv_averages, overall, out_root)
         _save_input_examples(cfg, folds, results, device, out_root)
 
     summary = {
-        "experiment": cfg.experiment.name,
-        "label": cfg.experiment.get("label") or cfg.experiment.name,
+        "experiment": results_name(cfg),
+        "label": (cfg.experiment.get("label") or cfg.experiment.name) + (f" + TTA {tta_mode(cfg)}" if tta_mode(cfg) != "none" else ""),
+        "tta": tta_mode(cfg),
         "backbone": cfg.model.backbone,
         "input_mode": cfg.input.mode,
         "folds": results,
@@ -117,7 +129,7 @@ def evaluate_experiment(cfg, folds: list[Fold], device, full: bool = True) -> di
     write_long_metrics(summary, os.path.join(out_root, "resumo_metricas.csv"))
 
     print("\n" + "#" * 60)
-    print(f"RESUMO — {cfg.experiment.name}")
+    print(f"RESUMO — {results_name(cfg)}")
     for cv, avg in cv_averages.items():
         print(f"\n--- CV{cv} (média ponderada, {avg['n_folds']} fold(s), {avg['n_samples']} amostras) ---")
         print(format_metrics(avg["metrics"]))
