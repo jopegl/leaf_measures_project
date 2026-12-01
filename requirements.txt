@@ -5,3 +5,4 @@ pandas
 pillow
 matplotlib>=3.5
 pyyaml
+opencv-contrib-python>=4.7   # só para tools/geometric_baseline.py (detecção ArUco)
