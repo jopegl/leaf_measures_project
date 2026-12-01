@@ -1,0 +1,6 @@
+# DINOv2 ViT-B/14 (86M parâmetros): versão maior. Se faltar memória: --set train.batch_size=2
+_base_: dinov2_vits14_rgb.yaml
+experiment:
+  label: DINOv2 ViT-B/14 (RGB)
+model:
+  backbone: dinov2_vitb14

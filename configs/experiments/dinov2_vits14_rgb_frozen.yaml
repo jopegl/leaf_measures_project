@@ -1,0 +1,7 @@
+# DINOv2 ViT-S/14 CONGELADO: só o head de regressão é treinado ("linear probe" com MLP).
+# Mostra o quanto as features do DINOv2, sem ajuste nenhum, já carregam a informação de tamanho.
+_base_: dinov2_vits14_rgb.yaml
+experiment:
+  label: DINOv2 ViT-S/14 congelado (RGB)
+train:
+  freeze_backbone_validations: 1000000   # nunca descongela

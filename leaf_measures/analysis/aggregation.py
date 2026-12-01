@@ -29,14 +29,16 @@ from leaf_measures.data.normalization import MEASURE_ORDER
 from leaf_measures.deep_viewer import TEST_SHEET, write_test_sheet
 
 AGG_FUNCS = {"mean": "média", "median": "mediana"}
+ENSEMBLE_FUNCS = {**AGG_FUNCS, "weighted": "ponderado"}
+WEIGHT_SCOPES = ("medida", "unico")
 LEAF_KEYS = ("pasta", "pasta+medidas")
 EPS = 1e-8
 
 
 # ------------------------------------------------------------------ leitura
-def fold_tables(results_dir: str, experiment: str, folds=None) -> dict[str, pd.DataFrame]:
-    """{fold: DataFrame indexado por 'name' com true_<m> e pred_<m>}."""
-    long = load_predictions(results_dir, experiment, folds)
+def fold_tables(results_dir: str, experiment: str, folds=None, subdir: str = "predicoes") -> dict[str, pd.DataFrame]:
+    """{fold: DataFrame indexado por 'name' com true_<m> e pred_<m>}. subdir='predicoes_val' = validação."""
+    long = load_predictions(results_dir, experiment, folds, subdir)
     out = {}
     for fold, df in long.groupby("fold"):
         wide = df.pivot_table(index="name", columns="measure", values=["real", "predicted"], aggfunc="first")
@@ -98,6 +100,71 @@ def ensemble(tables_by_exp: dict[str, dict[str, pd.DataFrame]], how: str = "mean
             res[f"pred_{m}"] = preds.mean(axis=0) if how == "mean" else np.median(preds, axis=0)
         out[fold] = res
     return out, warnings
+
+
+def _aligned(tables_by_exp: dict, fold: str, exps: list[str]):
+    tabs = [tables_by_exp[e][fold] for e in exps]
+    names = sorted(set.intersection(*(set(t.index) for t in tabs)))
+    return tabs, names
+
+
+def weighted_ensemble(test_by_exp: dict, val_by_exp: dict, method: str = "grid",
+                      scope: str = "medida") -> tuple[dict, list[str], pd.DataFrame]:
+    """
+    Ensemble ponderado: em cada fold, os pesos são aprendidos na VALIDAÇÃO daquele
+    fold (minimizando o RER médio) e aplicados no TESTE do mesmo fold.
+    scope='medida': um conjunto de pesos por medida; 'unico': os mesmos pesos para as 4
+    (minimiza a média dos RER das 4 medidas).
+    Retorna (tabelas de teste combinadas, avisos, tabela de pesos por fold/medida).
+    """
+    from leaf_measures.analysis.weights import fit_weights
+    from leaf_measures.analysis.weights import rer as _rer
+
+    if scope not in WEIGHT_SCOPES:
+        raise ValueError(f"escopo de pesos deve ser um de {WEIGHT_SCOPES}")
+    exps = list(test_by_exp)
+    test_folds = set.intersection(*(set(t) for t in test_by_exp.values()))
+    val_folds = set.intersection(*(set(t) for t in val_by_exp.values()))
+    folds = sorted(test_folds & val_folds)
+    warnings = []
+    missing = sorted(test_folds - val_folds)
+    if missing:
+        warnings.append(f"Folds sem predições de validação em todos os experimentos (ignorados): {missing}")
+    if not folds:
+        raise FileNotFoundError("Nenhum fold com predições de teste E validação em todos os experimentos. "
+                                "Rode evaluate.py --split val para cada experimento.")
+
+    out, rows = {}, []
+    for fold in folds:
+        vtabs, vnames = _aligned(val_by_exp, fold, exps)
+        ttabs, tnames = _aligned(test_by_exp, fold, exps)
+        lost = max(len(t) for t in ttabs) - len(tnames)
+        if lost:
+            warnings.append(f"{fold}: {lost} imagem(ns) de teste não estão em todos os experimentos e foram ignoradas")
+        vp = {m: np.stack([t.loc[vnames, f"pred_{m}"].to_numpy(float) for t in vtabs]) for m in MEASURE_ORDER}
+        vt = {m: vtabs[0].loc[vnames, f"true_{m}"].to_numpy(float) for m in MEASURE_ORDER}
+        if scope == "medida":
+            w = {m: fit_weights(vp[m], vt[m], method) for m in MEASURE_ORDER}
+        else:  # um vetor só: concatena as 4 medidas (RER já é relativo, então as escalas são comparáveis)
+            shared = fit_weights(np.concatenate([vp[m] for m in MEASURE_ORDER], axis=1),
+                                 np.concatenate([vt[m] for m in MEASURE_ORDER]), method)
+            w = {m: shared for m in MEASURE_ORDER}
+
+        res = pd.DataFrame(index=pd.Index(tnames, name="name"))
+        for m in MEASURE_ORDER:
+            trues = np.stack([t.loc[tnames, f"true_{m}"].to_numpy() for t in ttabs])
+            if np.abs(trues - trues[0]).max() > 1e-4:
+                raise ValueError(f"{fold}/{m}: os valores reais diferem entre os experimentos. Ensemble cancelado.")
+            preds = np.stack([t.loc[tnames, f"pred_{m}"].to_numpy() for t in ttabs])
+            res[f"true_{m}"] = trues[0]
+            res[f"pred_{m}"] = w[m] @ preds
+            row = {"fold": fold, "medida": m, "n_val": len(vnames)}
+            row.update({f"peso_{e}": float(wi) for e, wi in zip(exps, w[m])})
+            row["rer_val_ponderado"] = float(_rer(w[m] @ vp[m], vt[m]))
+            row["rer_val_media"] = float(_rer(vp[m].mean(axis=0), vt[m]))
+            rows.append(row)
+        out[fold] = res
+    return out, warnings, pd.DataFrame(rows)
 
 
 def leaf_id(name: str) -> str:
@@ -201,7 +268,8 @@ def base_summary_from_tables(name: str, tabs: dict) -> dict:
 
 
 def aggregate(experiments: list[str], results_dir: str = "results", ensemble_how: str | None = None,
-              leaf_how: str | None = None, leaf_key: str = "pasta", folds=None, name: str | None = None) -> dict:
+              leaf_how: str | None = None, leaf_key: str = "pasta", folds=None, name: str | None = None,
+              weights_method: str = "grid", weights_scope: str = "medida") -> dict:
     if not ensemble_how and not leaf_how:
         raise ValueError("Escolha pelo menos uma agregação: --ensemble e/ou --leaf")
     if ensemble_how and len(experiments) < 2:
@@ -211,7 +279,19 @@ def aggregate(experiments: list[str], results_dir: str = "results", ensemble_how
 
     tables = {e: fold_tables(results_dir, e, folds) for e in experiments}
     warnings = []
-    if ensemble_how:
+    weights_table = None
+    extra_bases = {}
+    if ensemble_how == "weighted":
+        val_tables = {e: fold_tables(results_dir, e, folds, subdir="predicoes_val") for e in experiments}
+        current, w, weights_table = weighted_ensemble(tables, val_tables, weights_method, weights_scope)
+        warnings += w
+        # referência justa: a média simples nos MESMOS folds/imagens
+        mean_tabs, _ = ensemble({e: {f: tables[e][f] for f in current} for e in experiments}, "mean")
+        extra_bases[f"Ensemble (média) de {len(experiments)} redes"] = base_summary_from_tables(
+            "media", {f: mean_tabs[f].loc[current[f].index] for f in current})
+        auto = f"ensemble_ponderado_{weights_method}_{weights_scope}__" + "+".join(experiments)
+        label = f"Ensemble (ponderado, {weights_method}, pesos por {weights_scope}) de {len(experiments)} redes"
+    elif ensemble_how:
         current, w = ensemble(tables, ensemble_how)
         warnings += w
         auto = f"ensemble_{AGG_FUNCS[ensemble_how].replace('é', 'e')}__" + "+".join(experiments)
@@ -222,6 +302,7 @@ def aggregate(experiments: list[str], results_dir: str = "results", ensemble_how
     # bases para comparação: cada experimento restrito aos mesmos folds/imagens
     bases = {e: base_summary_from_tables(e, {f: tables[e][f].loc[current[f].index] for f in current})
              for e in experiments}
+    bases.update(extra_bases)
     if ensemble_how and leaf_how:  # o ensemble por imagem também serve de referência para a versão por folha
         bases[f"{label} — por imagem"] = base_summary_from_tables("ens", current)
 
@@ -235,6 +316,13 @@ def aggregate(experiments: list[str], results_dir: str = "results", ensemble_how
                 f"As medidas REAIS variam até {worst:.1f}% entre imagens da mesma pasta. A folha recebe a média "
                 "dos valores reais. Se a pasta reúne a mesma folha em momentos diferentes (com tamanhos "
                 "diferentes), rode com --leaf-key pasta+medidas.")
+        if extra_bases:  # a média simples também agregada por folha, para comparar
+            mean_leaf = {}
+            for f in current:
+                mt, _ = by_leaf(mean_tabs[f].loc[current[f].index], leaf_how, leaf_key)
+                mean_leaf[f] = mt
+            extra_bases = {f"{k} — por folha": base_summary_from_tables("m", mean_leaf) for k in extra_bases}
+            bases.update(extra_bases)
         current = leaf_tabs
         auto += f"__folha_{AGG_FUNCS[leaf_how].replace('é', 'e')}"
         label += f" — por folha ({AGG_FUNCS[leaf_how]})"
@@ -242,7 +330,13 @@ def aggregate(experiments: list[str], results_dir: str = "results", ensemble_how
     name = name or auto
     meta = {"experimentos": experiments, "ensemble": ensemble_how, "folha": leaf_how,
             "folha_chave": leaf_key if leaf_how else None}
+    if weights_table is not None:
+        meta.update({"pesos_metodo": weights_method, "pesos_escopo": weights_scope,
+                     "pesos_ajustados_em": "validação de cada fold"})
     summary = write_virtual_experiment(name, label, current, results_dir, meta)
+    if weights_table is not None:
+        weights_table.to_csv(os.path.join(results_dir, name, "pesos.csv"), index=False)
+        summary["weights"] = weights_table
     comp = comparison_table(summary, bases)
     comp.to_csv(os.path.join(results_dir, name, "comparacao_rer.csv"), index=False)
     summary["comparison"] = comp

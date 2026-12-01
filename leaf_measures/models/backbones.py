@@ -16,6 +16,9 @@ conforme `extra_channels_init`:
   - "mean":  média dos pesos RGB
 
 Atenção: os ViT do torchvision exigem entrada 224x224 (image_size fixo).
+
+Também aceita DINOv2 (dinov2_vits14, dinov2_vitb14, ...), via torch.hub:
+ver leaf_measures/models/dino.py.
 """
 from __future__ import annotations
 
@@ -27,9 +30,14 @@ _HEAD_ATTRS = ("fc", "classifier", "heads", "head")
 
 
 def build_backbone(
-    name: str, pretrained: bool = True, in_channels: int = 3, extra_channels_init: str = "zeros"
+    name: str, pretrained: bool = True, in_channels: int = 3, extra_channels_init: str = "zeros",
+    dino_input_size: int = 518,
 ) -> tuple[nn.Module, int]:
     """Retorna (backbone_sem_head, feat_dim)."""
+    from leaf_measures.models.dino import build_dino, is_dino
+
+    if is_dino(name):
+        return build_dino(name, pretrained, in_channels, extra_channels_init, dino_input_size)
     weights = tvm.get_model_weights(name).DEFAULT if pretrained else None
     net = tvm.get_model(name, weights=weights)
 
@@ -125,6 +133,9 @@ def split_backbone(net: nn.Module):
             return net.classifier(p if keeps_4d else torch.flatten(p, 1))
         return body, tail
 
+    if type(net).__name__ == "DinoBackbone":
+        raise ValueError("O modelo multi-tarefa (regressor_seg) ainda não suporta DINOv2; use model.name=regressor "
+                         "(o erro vem de split_backbone).")
     raise ValueError(
         f"O modelo multi-tarefa ainda não sabe extrair o mapa espacial de '{type(net).__name__}'. "
         "Funciona com ResNet/ResNeXt/Wide-ResNet, EfficientNet, ConvNeXt e MobileNet. "

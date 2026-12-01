@@ -20,8 +20,9 @@ from leaf_measures.data.normalization import MEASURE_ORDER
 _FOLD_RE = re.compile(r"^cv(\d+)_split(\d+)$")
 
 
-def load_predictions(results_dir: str, experiment: str, folds: list[str] | None = None) -> pd.DataFrame:
-    """Formato longo: uma linha por (fold, imagem, medida)."""
+def load_predictions(results_dir: str, experiment: str, folds: list[str] | None = None,
+                     subdir: str = "predicoes") -> pd.DataFrame:
+    """Formato longo: uma linha por (fold, imagem, medida). subdir='predicoes_val' lê a validação."""
     exp_dir = os.path.join(results_dir, experiment)
     frames = []
     for fold_dir in sorted(glob.glob(os.path.join(exp_dir, "cv*_split*"))):
@@ -29,16 +30,17 @@ def load_predictions(results_dir: str, experiment: str, folds: list[str] | None 
         if not _FOLD_RE.match(fold) or (folds and fold not in folds):
             continue
         for m in MEASURE_ORDER:
-            path = os.path.join(fold_dir, "predicoes", f"{m}_predictions.csv")
+            path = os.path.join(fold_dir, subdir, f"{m}_predictions.csv")
             if os.path.isfile(path):
                 # nomes como texto: pastas como '059' não podem virar o número 59
                 df = pd.read_csv(path, dtype={"name": str})
                 df["fold"], df["measure"] = fold, m
                 frames.append(df)
     if not frames:
+        extra = " --split val" if subdir == "predicoes_val" else ""
         raise FileNotFoundError(
-            f"Nenhuma predição encontrada em {exp_dir}/<fold>/predicoes/. "
-            f"Rode antes: python evaluate.py -c configs/experiments/{experiment}.yaml"
+            f"Nenhuma predição encontrada em {exp_dir}/<fold>/{subdir}/. "
+            f"Rode antes: python evaluate.py -c configs/experiments/{experiment}.yaml --light{extra}"
         )
     df = pd.concat(frames, ignore_index=True)
     df["error"] = df["predicted"] - df["real"]

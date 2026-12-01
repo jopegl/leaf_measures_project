@@ -1,0 +1,14 @@
+# DINOv2 ViT-S/14 (Meta, pré-treino auto-supervisionado em ~142M imagens) + head de regressão.
+# Entrada só RGB, redimensionada para 518x518 (múltiplo de 14). Baixa pelo torch.hub na 1ª vez.
+# Diferenças em relação à resnet50_rgb: o backbone e o LR do backbone (ViT costuma
+# precisar de LR menor no fine-tuning). O resto (iterações, head, loss, augmentation) é igual.
+_base_: resnet50_rgb.yaml
+experiment:
+  label: DINOv2 ViT-S/14 (RGB)
+model:
+  backbone: dinov2_vits14
+  dino:
+    input_size: 518
+train:
+  lr_backbone: 2.0e-5
+  amp: true          # mixed precision: ViT com 1369 tokens fica bem mais rápido e leve

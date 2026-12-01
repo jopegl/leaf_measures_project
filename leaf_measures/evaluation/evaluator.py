@@ -91,6 +91,37 @@ def evaluate_fold(cfg, fold: Fold, device, full: bool = True) -> dict | None:
     }
 
 
+def predict_validation(cfg, folds: list[Fold], device) -> int:
+    """
+    Salva as predições do best.pth na VALIDAÇÃO de cada fold, em
+    results/<exp>/<fold>/predicoes_val/. Servem para ajustar os pesos do ensemble
+    ponderado (aggregate.py --ensemble weighted) sem nunca olhar o teste.
+    Obs.: a validação também escolheu o checkpoint, então essas métricas são um
+    pouco otimistas; são impressas só como conferência.
+    """
+    done = 0
+    for fold in folds:
+        ckpt_path = fold_paths(cfg, fold)["best"]
+        if not os.path.isfile(fold.csv("val")) or not os.path.isfile(ckpt_path):
+            print(f"[AVISO] {fold.id}: sem val.csv ou sem checkpoint. Ignorando.")
+            continue
+        model, inputs = build_model_and_inputs(cfg, num_outputs=len(MEASURE_ORDER), pretrained=False)
+        model = model.to(device)
+        ckpt = load_weights(ckpt_path, model, device)
+        ds = build_dataset(cfg, fold, "val", load_masks=inputs.needs_masks)
+        loader = make_loader(ds, cfg, shuffle=False, batch_size=cfg.eval.batch_size)
+        print(f"\n>>> {results_name(cfg)} — {fold.id} | VALIDAÇÃO | checkpoint iter {ckpt.get('iteration')} | "
+              f"{len(ds)} imagens")
+        res = run_inference(model, loader, inputs, device, tta=tta_mode(cfg))
+        print(format_metrics(compute_metrics(res["preds"], res["targets"])))
+        save_predictions_csv(res["names"], {n: v.numpy() for n, v in res["preds"].items()},
+                             {n: v.numpy() for n, v in res["targets"].items()},
+                             os.path.join(results_dir(cfg), fold.id, "predicoes_val"))
+        done += 1
+    print(f"\nPredições da validação salvas em {results_dir(cfg)}/<fold>/predicoes_val/ ({done} fold(s)).")
+    return done
+
+
 def evaluate_experiment(cfg, folds: list[Fold], device, full: bool = True) -> dict:
     out_root = results_dir(cfg)
     os.makedirs(out_root, exist_ok=True)

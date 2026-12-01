@@ -37,10 +37,12 @@ class Regressor(nn.Module):
         head_hidden_dims=(256,),
         head_dropout: float = 0.3,
         extra_channels_init: str = "zeros",
+        dino_input_size: int = 518,
     ):
         super().__init__()
         self.backbone, feat_dim = build_backbone(
-            backbone, pretrained=pretrained, in_channels=in_channels, extra_channels_init=extra_channels_init
+            backbone, pretrained=pretrained, in_channels=in_channels, extra_channels_init=extra_channels_init,
+            dino_input_size=dino_input_size,
         )
         self.head = build_mlp_head(feat_dim, head_hidden_dims, num_outputs, head_dropout)
 
@@ -55,6 +57,7 @@ class Regressor(nn.Module):
             head_hidden_dims=head.get("hidden_dims", [256]),
             head_dropout=float(head.get("dropout", 0.3)),
             extra_channels_init=model_cfg.get("extra_channels_init", "zeros"),
+            dino_input_size=int((model_cfg.get("dino", {}) or {}).get("input_size", 518)),
         )
 
     def forward(self, x):
