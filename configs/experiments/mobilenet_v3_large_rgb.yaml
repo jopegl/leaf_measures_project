@@ -1,0 +1,5 @@
+_base_: resnet50_rgb.yaml
+experiment:
+  label: MobileNetV3-Large (RGB)
+model:
+  backbone: mobilenet_v3_large
