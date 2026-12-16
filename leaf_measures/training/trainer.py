@@ -21,6 +21,7 @@ import torch.nn as nn
 
 from leaf_measures.config import save_config
 from leaf_measures.data import MEASURE_ORDER, Fold, build_dataset, build_target_tensor
+from leaf_measures.data.balance import build_balanced_sampler, parse_balance
 from leaf_measures.evaluation.inference import run_inference
 from leaf_measures.evaluation.metrics import compute_metrics
 from leaf_measures.models import build_model_and_inputs
@@ -57,11 +58,12 @@ def _seed_worker(worker_id: int):
     random.seed(torch.initial_seed() % 2 ** 32)
 
 
-def make_loader(dataset, cfg, shuffle: bool, batch_size: int | None = None):
+def make_loader(dataset, cfg, shuffle: bool, batch_size: int | None = None, sampler=None):
     return torch.utils.data.DataLoader(
         dataset,
         batch_size=batch_size or cfg.train.batch_size,
-        shuffle=shuffle,
+        shuffle=shuffle if sampler is None else False,
+        sampler=sampler,
         num_workers=cfg.train.num_workers,
         pin_memory=bool(cfg.train.pin_memory),
         persistent_workers=cfg.train.num_workers > 0,
@@ -126,7 +128,13 @@ def train_fold(cfg, fold: Fold, device) -> FoldResult:
     print(f"Imagens de treino: {len(train_ds)} | validação: {len(val_ds)} | entrada: {cfg.input.mode} "
           f"({inputs.in_channels} canais) | backbone: {cfg.model.backbone}")
     print(f"Aumento de dados no treino: {train_ds.augmenter.describe() if train_ds.augment else 'desligado'}")
-    train_loader = make_loader(train_ds, cfg, shuffle=True)
+    balance = parse_balance(cfg.data.get("balance"))
+    sampler = None
+    if balance["alpha"] > 0:
+        sampler, resumo = build_balanced_sampler(
+            train_ds, balance, seed=int(cfg.experiment.seed) + fold.cv * 100 + fold.split)
+        print(resumo)
+    train_loader = make_loader(train_ds, cfg, shuffle=True, sampler=sampler)
     val_loader = make_loader(val_ds, cfg, shuffle=False)
 
     optimizer = torch.optim.AdamW(

@@ -1,0 +1,10 @@
+# ResNet-50 RGB com o treino REBALANCEADO por tamanho da folha (oversampling das
+# folhas pequenas e grandes). Tudo o mais igual à resnet50_rgb, para comparar.
+# Critério de sucesso: inclinação pred x real mais perto de 1 e RER menor no
+# Q1 e no Q5 (tools/vies_quintis.py), não só o RER total.
+_base_: resnet50_rgb.yaml
+experiment:
+  label: ResNet-50 (RGB) + rebalanceamento
+data:
+  balance:
+    alpha: 0.5

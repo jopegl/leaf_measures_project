@@ -21,6 +21,12 @@ data:
     color:  {prob: 0.0, brightness: 0.2, contrast: 0.2, saturation: 0.2, hue: 0.02}
     blur:   {prob: 0.0, max_sigma: 1.0}       # desfoque leve
     noise:  {prob: 0.0, std: 0.02}            # ruído leve
+  balance:                  # rebalanceamento por tamanho (ver leaf_measures/data/balance.py)
+    alpha: 0.0              # 0 = desligado (sorteio uniforme); 0.5 = meio-termo; 1 = balanceado
+    target: area            # area | length | width | perimeter
+    bins: 20
+    smooth_sigma: 1.0
+    max_ratio: 10.0
   imagenet_normalize: false # false = igual ao código antigo (entrada em [0, 1])
 
 folds:                      # cv_<cvs>/split_<splits>; filtre com --folds cv1_split1 ...
