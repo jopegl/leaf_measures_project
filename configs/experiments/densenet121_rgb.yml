@@ -1,5 +1,0 @@
-_base_: resnet50_rgb.yaml
-experiment:
-  label: DenseNet-121 (RGB)
-model:
-  backbone: densenet121
